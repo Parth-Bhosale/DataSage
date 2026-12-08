@@ -3,3 +3,11 @@ uvicorn[standard]>=0.30,<1
 psycopg[binary]>=3.2,<4
 python-dotenv>=1,<2
 pydantic>=2,<3
+python-multipart>=0.0.9
+pypdf>=5
+# Embeddings (local model, no API key)
+fastembed>=0.5
+# LLM providers
+openai>=1.50
+anthropic>=0.40
+google-genai>=1.0

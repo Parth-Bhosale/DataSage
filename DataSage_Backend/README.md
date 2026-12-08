@@ -1,120 +1,117 @@
-# DataSage Backend — Phase 1: Live PostgreSQL integration
+# DataSage Backend (FastAPI + PostgreSQL + pgvector)
 
-FastAPI backend matching the **existing** 12-table `datasage` schema and the React project's `src/api.js` contract.
+Retrieval and citation-grounded answers over the 12-table `datasage` schema.
 
-## Implemented
+## What it does
 
-| Endpoint | Status | PostgreSQL tables |
+| Feature | Endpoint(s) | Tables |
 |---|---|---|
-| `GET /api/health` | live DB connectivity | PostgreSQL metadata |
-| `GET /api/collections` | live | `collection`, `document` |
-| `GET /api/documents` | live | `document`, `document_version`, `document_chunk` |
-| `GET /api/history` | live | `search_query`, `retrieval_run` |
-| `GET /api/analytics` | live | `document`, `document_chunk`, `search_query`, `retrieval_run`, `evaluation_case`, `relevance_label` |
-| `POST /api/search` (keyword) | live SQL + logs | `document_chunk`, `document_version`, `document`, `search_query`, `retrieval_run`, `retrieval_hit` |
-| `POST /api/search` (vector/hybrid) | **not implemented** (`501`) | requires real embeddings |
+| Health and DB check | `GET /api/health` | PostgreSQL metadata |
+| Collections | `GET/POST /api/collections` | `collection`, `document` |
+| Library with versions and chunks | `GET /api/documents` | `document`, `document_version`, `document_chunk` |
+| Upload PDF/TXT/MD (new document or new version) | `POST /api/documents/upload` | `document`, `document_version`, `document_chunk` |
+| Keyword search (tsvector + GIN) | `POST /api/search` `strategy=keyword` | `document_chunk` … `retrieval_hit` |
+| Vector search (pgvector cosine, exact or HNSW) | `POST /api/search` `strategy=vector` | same |
+| Hybrid search (Reciprocal Rank Fusion in SQL) | `POST /api/search` `strategy=hybrid` | same |
+| Cited AI answers via OpenAI, Gemini or Claude | `POST /api/search` (`provider`, `model`) | `generated_answer`, `answer_citation` |
+| History and provenance trace | `GET /api/history`, `GET /api/runs/{id}` | `search_query`, `retrieval_run`, `retrieval_hit`, `generated_answer`, `answer_citation` |
+| Analytics (latency avg/p50/p95 by method) | `GET /api/analytics` | `retrieval_run`, … |
+| Evaluation: Recall@k, MRR, nDCG | `POST /api/evaluate` | `evaluation_case`, `relevance_label`, plus logged runs |
+| EXPLAIN ANALYZE of any search | `POST /api/explain` | — |
+| API keys, models, embedding model | `/api/settings…`, `/api/llm/{provider}/…`, `/api/embeddings/…` | — |
 
-**Important limitations**: No authentication, no PDF upload/ingestion, no AI generation, and no real vector/hybrid retrieval yet. Seeded vector values and some latency rows are artificial examples. The sample `user_account` ID 1 is used only for local development. Never deploy this version publicly.
+Interactive docs: http://127.0.0.1:8000/docs
 
-## Windows PowerShell setup
+### How a search works
 
-Open a **second VS Code terminal**. Leave the React `npm run dev` terminal running.
+1. **Retrieve** in PostgreSQL, scoped to the collection and each document's newest *parsed* version:
+   - *keyword*: the question's stemmed lexemes are OR-ed into a `tsquery` and ranked with `ts_rank_cd`, so natural-language questions match passages containing any of their terms.
+   - *vector*: the question is embedded and ordered by `embedding <=> query` (cosine distance). `vector_index=exact` disables index scans (full comparison); `hnsw` uses the HNSW index.
+   - *hybrid*: both lists are read 50 deep and fused in one SQL query: `score = Σ 1/(60 + rank)`.
+2. **Log** `search_query`, `retrieval_run` (measured SQL latency, index mode) and ranked `retrieval_hit` rows, and commit.
+3. **Answer**: the passages are numbered `[1]…[k]` and sent to the chosen LLM with instructions to answer only from them and cite by number. The answer goes to `generated_answer`; each cited number becomes an `answer_citation` row pointing at that passage's chunk. Without a key, or if the LLM call fails, the top passage is returned verbatim and labelled as not AI-generated.
 
-From the `DataSage` project folder, put this unzipped directory alongside your existing frontend folder:
+### API keys (OpenAI, Gemini, Claude)
 
-```text
-DataSage/
-├── DataSage_Frontend/
-└── DataSage_Backend/
-```
+Add any combination, either:
 
-Navigate to backend:
+- **in the app**: open *Settings & API Keys*, paste a key, click *Save key* and then *Test connection*; or
+- **in `.env`**: set `OPENAI_API_KEY`, `GEMINI_API_KEY` and/or `ANTHROPIC_API_KEY`.
+
+Keys stay on the backend. The Settings page writes them into `DataSage_Backend/.env` (git-ignored), and the API only ever returns the last 4 characters. Each search can choose its provider (*Answer with* on the Research page) or use the default (`LLM_PROVIDER`: `auto`, `openai`, `gemini`, `anthropic` or `none`). Models can be picked per provider on the Settings page from the live model list your key can access, or set with `OPENAI_MODEL` / `GEMINI_MODEL` / `ANTHROPIC_MODEL`.
+
+### Embeddings
+
+`document_chunk.embedding` is `vector(384)`, so every provider is configured for 384 dimensions:
+
+| `EMBEDDING_PROVIDER` | Model | Key |
+|---|---|---|
+| `local` (default) | `BAAI/bge-small-en-v1.5` via fastembed, CPU | none; downloads ~130 MB on first use |
+| `openai` | `text-embedding-3-small`, `dimensions=384` | OpenAI |
+| `gemini` | `gemini-embedding-001`, `output_dimensionality=384` | Gemini |
+
+The model behind the stored vectors is recorded in a comment on the `embedding` column, so no extra table is needed. If it differs from the configured model (as with the synthetic seed vectors), the backend re-embeds all chunks in the background at startup (`AUTO_REEMBED=true`). Vector/hybrid searches return 409 until the rebuild finishes. Changing the provider on the Settings page triggers a rebuild too.
+
+## Setup (Windows PowerShell)
+
+Prerequisites: PostgreSQL 18 with **pgvector** installed in that server. Check with `CREATE EXTENSION vector;`.
+
+1. Create the database and load the schema and seed data (pgAdmin Query Tool, or psql):
+
+   ```powershell
+   psql -U postgres -c "CREATE DATABASE datasage"
+   psql -U postgres -d datasage -f ..\Database\DataSage_Create_Tables.sql
+   psql -U postgres -d datasage -f ..\Database\DataSage_Insert_Data.sql
+   psql -U postgres -d datasage -f ..\Database\DataSage_Indexes.sql   # optional; the backend also creates these
+   ```
+
+2. Install and configure the backend:
+
+   ```powershell
+   cd .\DataSage_Backend
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope Process Bypass
+   python -m pip install -r requirements.txt
+   Copy-Item .env.example .env           # then set DB_PASSWORD (and optionally API keys)
+   ```
+
+3. Run it:
+
+   ```powershell
+   python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+   ```
+
+   At startup the backend syncs identity sequences, creates the GIN/HNSW indexes if missing, and re-embeds stale vectors.
+
+4. Start the frontend (see `DataSage_Frontend/README.md`) and open http://localhost:5173.
+
+## Loading a larger corpus and evaluating
 
 ```powershell
-cd .\DataSage_Backend
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-Copy-Item .env.example .env
+python -m app.cli ingest C:\path\to\pdfs --collection 1   # every PDF/TXT/MD in the folder
+python -m app.cli reembed                                   # after changing EMBEDDING_PROVIDER
+python -m app.cli evaluate --top-k 5                        # Recall@k / MRR / nDCG per strategy
+python -m app.cli evaluate --top-k 5 --hnsw                 # same, using the HNSW index
 ```
 
-If PowerShell blocks venv activation, run `Set-ExecutionPolicy -Scope Process Bypass` in that terminal only, then activate again; or skip activation and use `.\.venv\Scripts\python.exe` in the following commands.
+To evaluate on real documents, add rows to `evaluation_case` and `relevance_label` (grade 0–3) pointing at the ingested `chunk_id`s. The Analytics page then shows Recall@k, MRR and nDCG for each method, and evaluation runs are linked through `search_query.evaluation_case_id`.
 
-Edit `.env`: replace `REPLACE_WITH_YOUR_LOCAL_POSTGRES_PASSWORD`. Leave the actual password **only** in `.env`, not in React or Git.
-
-Start backend:
+## Tests
 
 ```powershell
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+python -m pip install -r requirements-dev.txt
+python -m pytest                     # unit tests (chunking, citations, metrics)
 ```
 
-Test in browser:
+The end-to-end API tests write rows, so they run only against a disposable database:
 
-- http://127.0.0.1:8000/api/health — should show `database: datasage`, `vector_enabled: true`, `datasage_schema_present: true`.
-- http://127.0.0.1:8000/api/documents — should return the existing *Database Indexing Notes*, *Semantic Search Notes*, and *Hybrid Retrieval Notes*.
-- http://127.0.0.1:8000/docs — interactive Swagger API docs.
-
-If your local PostgreSQL uses a different port (e.g. 5433), update `DB_PORT` in `.env`.
-
-## Connect the React frontend
-
-In the existing `DataSage_Frontend/.env` (NOT the backend `.env`), set:
-
-```dotenv
-VITE_DATA_MODE=live
-VITE_API_BASE_URL=http://127.0.0.1:8000
+```powershell
+$env:DATASAGE_TEST_DB="1"; $env:DB_NAME="datasage_test"; python -m pytest
 ```
 
-Restart `npm run dev` after changing a Vite `.env` file.
+## Notes and limits
 
-- **Document Library** now displays real documents, latest versions, and first eight chunks per document.
-- **Search History** displays queries and retrieval runs recorded in PostgreSQL.
-- **Retrieval Analytics** displays database counts, stored run latencies, and relevance labels. Original seed latencies are **placeholders**, not measured benchmarks.
-- **Research Assistant**: select **Keyword** mode for a working SQL search. The initial React default may be **Hybrid**, which is intentionally unavailable until a later milestone.
-
-### Optional, important copy change in the existing React App.jsx
-
-Because this backend currently returns a **retrieved passage preview**, *not an AI-generated answer*, replace this JSX label expression:
-
-```jsx
-{DATA_MODE==='demo'?'Passage preview (not AI-generated)':'Generated answer'}
-```
-
-with:
-
-```jsx
-{(DATA_MODE==='demo' || searchResult.answer?.model_name === 'extractive-preview')
-  ? 'Retrieved passage (not AI-generated)'
-  : 'Generated answer'}
-```
-
-This edit prevents the UI from incorrectly calling a quoted chunk an AI answer.
-
-## Keyword search smoke test
-
-In FastAPI Swagger at `/docs`, run `POST /api/search` with:
-
-```json
-{
-  "question": "How do database indexes improve retrieval performance?",
-  "collection_id": 1,
-  "strategy": "keyword",
-  "top_k": 3
-}
-```
-
-This uses PostgreSQL `websearch_to_tsquery()` + the existing `document_chunk.search_vector` column. It records the question, run, and ranked hits via parameterized SQL in a single transaction. You should see a passage from *Database Indexing Notes*.
-
-A successful search creates **new rows** in `search_query` and `retrieval_run` and, if there are hits, `retrieval_hit`. It does **not** generate LLM responses or write `generated_answer` / `answer_citation` yet.
-
-## Common errors
-
-- **503**: PostgreSQL service not started, password incorrect, or `datasage` tables missing. Check backend terminal for the detailed error.
-- **CORS in browser**: check `CORS_ORIGINS` matches the frontend host (`localhost:5173` or `127.0.0.1:5173`).
-- **React still says Demo mode**: set `VITE_DATA_MODE=live` in the **frontend** `.env`, restart Vite.
-- **501 for vector/hybrid**: expected in this phase; select **Keyword**.
-- **Foreign key failure on keyword search**: `DEMO_USER_ID` in backend `.env` must correspond to an existing `datasage.user_account.user_id`.
-
-## Security and design notes
-
-This is a **local development prototype**. It has no authentication or authorization, and should not be exposed over the Internet. The backend binds to `127.0.0.1`. Sensitive settings are excluded from source control. All user inputs are passed into SQL as query parameters rather than concatenated into SQL strings. FastAPI CORS settings and psycopg connection usage follow their official docs.
+- `DataSage_Insert_Data.sql` now ends with `COMMIT` (it previously never committed when run with psql) and advances the identity sequences after inserting explicit IDs. The backend also repairs the sequences at startup for databases loaded with the old script; otherwise the first search would fail on `search_query_pkey`.
+- Scanned PDFs without a text layer are stored with `parse_status = 'failed'` (OCR is not included).
+- No authentication: all actions use `DEMO_USER_ID`. The server binds to `127.0.0.1` and only allows the configured CORS origins. Do not expose it to a network, especially since the Settings endpoints can write API keys.
+- Latencies stored in `retrieval_run` are SQL execution time only; embedding and LLM time are reported separately in the search response. Seeded runs 1–3 are placeholders.
