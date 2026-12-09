@@ -2,3 +2,22 @@
 @media(max-width:1230px){.sidebar{width:225px;min-width:225px}.page-content{padding:24px}.topbar{padding:0 24px}.research-grid{grid-template-columns:minmax(0,1.5fr) minmax(245px,.85fr);gap:17px}.panel{padding:20px}.info-panel,.guide-panel{padding:22px}.research-hero{padding:32px}.hero-illustration{right:28px;opacity:.78}.form-bottom{flex-wrap:wrap}.form-bottom .primary-button{width:100%}}
 @media(max-width:900px){.sidebar{position:fixed;left:-280px;transition:left .2s;width:260px;min-width:260px}.sidebar.sidebar-open{left:0}.overlay{display:block;position:fixed;inset:0;background:#10243db0;border:0;z-index:35}.mobile-close{display:grid;margin-left:auto;border:0;background:transparent;color:white}.hamburger{display:grid;place-items:center;border:0;background:transparent;color:#3a5668;padding:0}.research-grid,.analytics-grid{grid-template-columns:1fr}.secondary-column{display:grid;grid-template-columns:1fr 1fr;gap:16px}.method-tip{grid-column:1/-1}.hero-illustration{right:45px}.page-content{max-width:100%}.stats-grid{gap:10px}.stat-card{padding:14px;gap:10px}}
 @media(max-width:650px){.topbar{height:62px;padding:0 17px}.topbar-left{gap:8px}.breadcrumbs,.topbar-left>svg{display:none}.topbar-right{gap:9px}.page-content{padding:18px 15px 32px}.research-hero{height:auto;min-height:215px;padding:28px 26px}.research-hero h1{font-size:31px}.research-hero p{font-size:11px;max-width:88%}.hero-illustration{right:-100px;opacity:.25}.panel{padding:19px}.panel-title-row{margin-bottom:18px}.research-grid{gap:16px}.secondary-column{display:flex}.mode-picker{gap:6px}.mode-option{padding:10px 7px}.mode-option-top{gap:5px;font-size:10px}.mode-option small{margin-left:0;font-size:9px}.form-bottom{flex-wrap:wrap}.form-bottom .primary-button{width:100%}.suggestions{flex-direction:column;align-items:stretch}.suggestions button{justify-content:space-between}.section-header{flex-direction:column;gap:12px}.section-header h1{font-size:25px}.stats-grid,.library-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat-card{padding:12px}.stat-card strong{font-size:22px}.library-toolbar{flex-wrap:wrap}.library-toolbar select,.input-search{max-width:none;width:100%}.notice{margin-top:15px}.app-footer{padding:18px 20px;flex-direction:column;gap:5px}.disabled-action{width:100%;justify-content:center}}
+
+/* Document upload dialog: uses the same color palette as the existing library. */
+.upload-modal{max-width:540px}
+.upload-modal h2{margin-top:15px}
+.upload-help{color:#8494a7;font-size:11px;line-height:1.7;margin:9px 0 18px}
+.upload-form{display:grid;gap:16px;margin-top:14px}
+.upload-field{display:grid;gap:8px;font-size:11px;font-weight:750;color:#344a5e}
+.upload-field input,.upload-field select{width:100%;min-height:42px;border:1px solid #dfe7ee;border-radius:8px;padding:9px 11px;background:#fff;color:#34495d;outline:none;font-size:12px}
+.upload-field input[type="file"]{padding:10px;background:#f9fbfc;cursor:pointer}
+.upload-field input:focus,.upload-field select:focus{border-color:#4ab4aa;box-shadow:0 0 0 3px #52cec51e}
+.upload-optional{color:#97a4b3;font-weight:500}
+.upload-error{background:#fff1ed;border:1px solid #f2d0c6;border-radius:8px;color:#a74435;padding:10px 12px;font-size:11px;line-height:1.6;margin:0}
+.upload-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;border-top:1px solid #edf0f4;padding-top:16px}
+.upload-notice{background:#effaf5;color:#23755d;border:1px solid #cfeee0;border-radius:10px;display:flex;align-items:center;gap:10px;padding:13px 16px;font-size:11px;line-height:1.5;margin-bottom:18px}
+.upload-notice span{flex:1}
+.upload-notice button{border:0;background:transparent;color:inherit;display:grid;place-items:center}
+@media(max-width:650px){.section-header>.primary-button{width:100%}.upload-actions{flex-direction:column-reverse;align-items:stretch}.upload-actions button{width:100%}}
+
+.upload-notice-warning{background:#fff7eb;color:#9c682c;border-color:#f0dab3}

@@ -4,7 +4,7 @@ import {
   Activity, ArrowDownToLine, ArrowRight, BarChart3, BookOpen, Check, ChevronDown,
   ChevronRight, Clock3, Database, FileClock, FileSearch, FileText, FlaskConical,
   Folder, Layers, LayoutDashboard, Menu, Microscope, Search, Settings2, ShieldCheck,
-  Sparkles, TrendingUp, X, Zap
+  Sparkles, TrendingUp, Upload, X, Zap
 } from 'lucide-react';
 import { dataService, DATA_MODE } from './api';
 
@@ -90,14 +90,98 @@ function ResearchPage({collections,loading,error,searchResult,searchBusy,onSearc
     </div>
   </div>;
 }
-function LibraryPage({collections,documents,loading,error}) {
+function UploadDocumentModal({collections,documents,onUpload,onClose}) {
+  const [collectionId,setCollectionId]=useState(String(collections[0]?.collection_id ?? ''));
+  const [mode,setMode]=useState('new');
+  const [documentId,setDocumentId]=useState('');
+  const [file,setFile]=useState(null);
+  const [title,setTitle]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const existingDocuments=documents.filter(d=>String(d.collection_id)===collectionId);
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+    if (!file) {setError('Choose a PDF, TXT, or MD file.');return;}
+    if (!/\.(pdf|txt|md)$/i.test(file.name)) {setError('Only PDF, TXT and MD files are supported.');return;}
+    if (file.size===0) {setError('The selected file is empty.');return;}
+    if (file.size>25*1024*1024) {setError('The maximum file size is 25 MB.');return;}
+    if (!collectionId) {setError('Select a collection.');return;}
+    if (mode==='version'&&!documentId) {setError('Choose the document to update.');return;}
+    setBusy(true);
+    try {
+      await onUpload({
+        file,
+        collectionId:Number(collectionId),
+        title:mode==='new' ? title.trim() : undefined,
+        documentId:mode==='version' ? Number(documentId) : undefined,
+      });
+    } catch (exc) {
+      setError(exc.message || 'The upload failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="modal-layer" onMouseDown={()=>{if(!busy)onClose();}}>
+    <section role="dialog" aria-modal="true" aria-labelledby="upload-heading" className="document-modal upload-modal" onMouseDown={event=>event.stopPropagation()}>
+      <div className="modal-header"><span className="file-swatch"><Upload size={20}/></span><button type="button" className="icon-button" disabled={busy} onClick={onClose} aria-label="Close upload dialog"><X size={19}/></button></div>
+      <h2 id="upload-heading">Upload document</h2>
+      <p className="upload-help">Add a PDF, TXT, or Markdown file. DataSage will extract text, create searchable passages and generate embeddings.</p>
+      <form className="upload-form" onSubmit={submit}>
+        <label className="upload-field">File (PDF, TXT or MD; maximum 25 MB)
+          <input required type="file" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" onChange={event=>setFile(event.target.files?.[0]||null)} disabled={busy}/>
+        </label>
+        <label className="upload-field">Collection
+          <select value={collectionId} required disabled={busy} onChange={event=>{setCollectionId(event.target.value);setDocumentId('');}}>
+            {collections.map(c=><option key={c.collection_id} value={c.collection_id}>{c.name}</option>)}
+          </select>
+        </label>
+        <label className="upload-field">Upload as
+          <select value={mode} disabled={busy} onChange={event=>{setMode(event.target.value);setDocumentId('');}}>
+            <option value="new">New document</option>
+            <option value="version">New version of an existing document</option>
+          </select>
+        </label>
+        {mode==='new'?
+          <label className="upload-field">Document title <span className="upload-optional">(optional)</span>
+            <input type="text" maxLength={300} placeholder="Defaults to the uploaded filename" value={title} onChange={event=>setTitle(event.target.value)} disabled={busy}/>
+          </label>:
+          <label className="upload-field">Existing document
+            <select required value={documentId} disabled={busy} onChange={event=>setDocumentId(event.target.value)}>
+              <option value="">Choose a document</option>
+              {existingDocuments.map(d=><option key={d.document_id} value={d.document_id}>{d.title} (v{d.version_no??1})</option>)}
+            </select>
+            {!existingDocuments.length&&<span className="upload-help">There are no documents in this collection yet.</span>}
+          </label>}
+        {error&&<p className="upload-error" role="alert">{error}</p>}
+        <div className="upload-actions"><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Cancel</button><button className="primary-button" type="submit" disabled={busy||!collections.length}><Upload size={16}/>{busy?'Uploading and processing…':'Upload document'}</button></div>
+      </form>
+    </section>
+  </div>;
+}
+function LibraryPage({collections,documents,loading,error,onUpload}) {
  const [filter,setFilter]=useState('all');const [term,setTerm]=useState('');const [selected,setSelected]=useState(null);
+ const [uploadOpen,setUploadOpen]=useState(false);const [uploadMessage,setUploadMessage]=useState('');const [uploadWarning,setUploadWarning]=useState(false);
  const visible=useMemo(()=>documents.filter(d=>(filter==='all'||String(d.collection_id)===filter)&&d.title.toLowerCase().includes(term.toLowerCase())),[documents,filter,term]);
- return <div className="page-content"><div className="section-header"><div><div className="eyebrow dark">YOUR KNOWLEDGE BASE</div><h1>Document library</h1><p>Browse documents, versions, and the passages available for retrieval.</p></div><div className="disabled-action" title="PDF ingestion is planned for a later milestone"><FileText size={16}/> Upload coming later</div></div>
+ async function submitUpload(payload) {
+   const result=await onUpload(payload);
+   setUploadOpen(false);
+   setUploadWarning(result.parse_status==='failed'&&!result.duplicate);
+   if (result.duplicate) {
+     setUploadMessage(`No changes saved: ${result.title} already has an identical latest version.`);
+   } else if (result.parse_status==='failed') {
+     setUploadMessage(`File saved, but text could not be extracted: ${result.error||'This file may need OCR.'}`);
+   } else {
+     setUploadMessage(`Uploaded ${result.title} (version ${result.version_no}) with ${result.chunks} searchable passages.`);
+   }
+ }
+ return <div className="page-content"><div className="section-header"><div><div className="eyebrow dark">YOUR KNOWLEDGE BASE</div><h1>Document library</h1><p>Browse documents, versions, and the passages available for retrieval.</p></div><button type="button" className="primary-button" onClick={()=>{setUploadMessage('');setUploadWarning(false);setUploadOpen(true);}} disabled={DATA_MODE!=='live'||loading||!!error||!collections.length} title={DATA_MODE!=='live'?'Switch VITE_DATA_MODE to live to upload documents':'Upload a PDF, TXT or MD file'}><Upload size={16}/> Upload document</button></div>
+  {uploadMessage&&<div role="status" className={`upload-notice ${uploadWarning?'upload-notice-warning':''}`}>{uploadWarning?<FlaskConical size={18}/>:<Check size={18}/> }<span>{uploadMessage}</span><button type="button" onClick={()=>setUploadMessage('')} aria-label="Dismiss upload message"><X size={16}/></button></div>}
   <div className="stats-grid library-stats"><div className="stat-card"><IconBubble icon={FileText}/><div><span>Documents</span><strong>{documents.length}</strong></div></div><div className="stat-card"><IconBubble icon={Layers} variant="violet"/><div><span>Text chunks</span><strong>{documents.reduce((n,d)=>n+(d.chunk_count??d.chunks?.length??0),0)}</strong></div></div><div className="stat-card"><IconBubble icon={Folder} variant="orange"/><div><span>Collections</span><strong>{collections.length}</strong></div></div></div>
   <div className="panel"><div className="library-toolbar"><div className="input-search"><Search size={18}/><input value={term} onChange={e=>setTerm(e.target.value)} placeholder="Find a document…" aria-label="Find documents"/></div><select value={filter} onChange={e=>setFilter(e.target.value)} aria-label="Filter by collection"><option value="all">All collections</option>{collections.map(c=><option key={c.collection_id} value={c.collection_id}>{c.name}</option>)}</select></div>
    {loading?<div className="table-loading">Loading documents…</div>:error?<EmptyState title="Documents unavailable" description={error}/>:visible.length? <div className="library-table-wrap"><table className="data-table"><thead><tr><th>DOCUMENT</th><th>COLLECTION</th><th>VERSION</th><th>CHUNKS</th><th>STATUS</th><th></th></tr></thead><tbody>{visible.map(d=><tr key={d.document_id}><td><button className="table-doc-name" onClick={()=>setSelected(d)}><span className="file-swatch"><FileText size={17}/></span><span><strong>{d.title}</strong><small>Document #{d.document_id}</small></span></button></td><td>{collections.find(c=>c.collection_id===d.collection_id)?.name||'Unknown'}</td><td>v{d.version_no??1}</td><td>{d.chunk_count??d.chunks?.length??'—'}</td><td><span className="success-badge"><span/> {d.parse_status||'Unknown'}</span></td><td><button className="icon-button" onClick={()=>setSelected(d)} aria-label={`View ${d.title}`}><ChevronRight size={17}/></button></td></tr>)}</tbody></table></div> : <EmptyState icon={Folder} title="No documents found" description="Try another title or collection."/>}</div>
-   <div className="notice"><FlaskConical size={18}/><div><strong>{DATA_MODE==='demo'?'Offline fixtures':'Live database mode'}</strong><p>{DATA_MODE==='demo'?'These are the three sample documents from your SQL seed; dates and displays are illustrative. PDF upload is not implemented.':'Document data is requested from FastAPI; file uploading and processing are a later backend milestone.'}</p></div></div>
+   <div className="notice"><FlaskConical size={18}/><div><strong>{DATA_MODE==='demo'?'Offline fixtures':'Live database mode'}</strong><p>{DATA_MODE==='demo'?'Sample data is shown in demo mode. To upload documents, set VITE_DATA_MODE=live in the frontend .env and restart Vite.':'Document data comes from FastAPI. Upload PDF, TXT or MD files above; processing and embeddings happen on the backend.'}</p></div></div>
+  {uploadOpen&&<UploadDocumentModal collections={collections} documents={documents} onUpload={submitUpload} onClose={()=>setUploadOpen(false)}/>}
   {selected&&<div className="modal-layer" onMouseDown={()=>setSelected(null)}><section role="dialog" aria-modal="true" aria-label="Document details" className="document-modal" onMouseDown={e=>e.stopPropagation()}><div className="modal-header"><span className="file-swatch"><FileText size={20}/></span><button className="icon-button" onClick={()=>setSelected(null)} aria-label="Close"><X size={19}/></button></div><h2>{selected.title}</h2><div className="modal-meta"><span>Document #{selected.document_id}</span><span>Version {selected.version_no??1}</span><span>{selected.chunk_count??selected.chunks?.length??0} chunks</span></div><h3>Stored passage preview</h3>{selected.chunks?.length?selected.chunks.map(ch=><div className="chunk-preview" key={ch.chunk_id}><div><strong>Chunk {ch.chunk_index??0}</strong><span>Page {ch.page_start||'—'}</span></div><p>{ch.content}</p></div>):<p className="muted">Chunk previews were not returned by the API.</p>}<button className="secondary-button" onClick={()=>setSelected(null)}>Close details</button></section></div>}
  </div>;
 }
@@ -138,10 +222,18 @@ export default function App(){
     return()=>{active=false;};
   },[]);
   async function handleSearch(payload){setSearchBusy(true);setSearchResult(null);setSearchError('');try{const result=await dataService.search(payload);setSearchResult({...result,question:payload.question});if(DATA_MODE==='demo'){setHistory(prev=>[{query_id:`local-${Date.now()}`,question:payload.question,requested_at:new Date().toISOString(),local_only:true,runs:[{run_id:`local-${Date.now()}`,strategy:payload.strategy,latency_ms:null,index_mode:result.index_mode}]},...prev]);}else{dataService.history().then(setHistory).catch(()=>{});}}catch(e){setSearchError(e.message);}finally{setSearchBusy(false);}}
+  async function handleUpload(payload) {
+    const result=await dataService.uploadDocument(payload);
+    // The upload has succeeded even if a subsequent refresh fails.
+    try {setDocuments(await dataService.documents());}
+    catch (refreshError) {console.error('Could not refresh document list after upload:',refreshError);}
+    dataService.analytics().then(setAnalytics).catch(()=>{});
+    return result;
+  }
   function revisit(question){setSearchResult(null);setRevisitQuestion(question);setPage('research');}
   return <div className="app-shell"><Sidebar page={page} setPage={setPage} mobileOpen={mobileOpen} setMobileOpen={setMobileOpen}/><div className="main-area"><Header page={page} onOpenMenu={()=>setMobileOpen(true)}/>{error&&<div className="global-error"><ShieldCheck size={18}/><span>Connection error: {error}. Check your API mode or restart the server.</span></div>}{searchError&&<div className="global-error"><span>Search failed: {searchError}</span><button onClick={()=>setSearchError('')} aria-label="Dismiss error"><X size={15}/></button></div>}
     {page==='research'&&<ResearchPage key={revisitQuestion||'initial'} collections={collections} loading={loading} error={error} searchResult={searchResult} searchBusy={searchBusy} onSearch={handleSearch} initialQuestion={revisitQuestion}/>}
-    {page==='library'&&<LibraryPage collections={collections} documents={documents} loading={loading} error={error}/>}
+    {page==='library'&&<LibraryPage collections={collections} documents={documents} loading={loading} error={error} onUpload={handleUpload}/>}
     {page==='history'&&<HistoryPage history={history} loading={loading} error={error} onRevisit={revisit}/>}
     {page==='analytics'&&<AnalyticsPage analytics={analytics} loading={loading} error={error}/>}
     </div></div>;

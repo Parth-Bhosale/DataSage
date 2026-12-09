@@ -38,5 +38,30 @@ export const dataService = {
   async search(payload) {
     if(DATA_MODE==='demo') return searchDemo(payload);
     return request('/api/search', {method:'POST', body:JSON.stringify(payload)});
+  },
+  async uploadDocument({ file, collectionId, title, documentId }) {
+    if (DATA_MODE !== 'live') {
+      throw new Error('Switch VITE_DATA_MODE to live to upload documents.');
+    }
+    const form = new FormData();
+    form.append('file', file);
+    form.append('collection_id', String(collectionId));
+    if (title) form.append('title', title);
+    if (documentId) form.append('document_id', String(documentId));
+
+    // Deliberately do not send Content-Type; fetch adds the multipart boundary.
+    const response = await fetch(`${API_BASE}/api/documents/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      const detail = body?.detail;
+      const message = typeof detail === 'string'
+        ? detail
+        : (Array.isArray(detail) ? detail.map(item => item.msg).join('; ') : response.statusText);
+      throw new Error(`Upload failed (${response.status}): ${message}`);
+    }
+    return response.json();
   }
 };
